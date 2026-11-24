@@ -2,17 +2,48 @@ name: Send emails daily
 on:
   workflow_dispatch:
   schedule:
-    - cron: '5 22 * * *'
+    # Two staggered off-peak slots: a single slot can be delayed or dropped
+    # by the scheduler during load spikes (see community reports, Oct-Nov 2026)
+    - cron: '13 22 * * *'
+    - cron: '37 23 * * *'
 
 jobs:
+  dedupe:
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+    outputs:
+      should_run: ${{ steps.check.outputs.should_run }}
+    steps:
+      - name: Skip if this workflow already succeeded in the last 10h
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          export RUN_ID="${{ github.run_id }}"
+          export WINDOW="$(date -u -d '10 hours ago' +%Y-%m-%dT%H:%M:%SZ)"
+          n=$(gh api "repos/${REPO}/actions/workflows/main.yml/runs?per_page=20" \
+            --jq '[.workflow_runs[]
+                   | select(.id != (env.RUN_ID | tonumber)
+                            and .status == "completed"
+                            and .conclusion == "success"
+                            and (.run_started_at // .created_at) >= env.WINDOW)]
+                   | length') || n=0
+          echo "successful runs in window (excluding this one): $n"
+          if [ "${n:-0}" -gt 0 ]; then
+            echo "should_run=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "should_run=true" >> "$GITHUB_OUTPUT"
+          fi
+
   calculate-and-send:
+    needs: dedupe
+    if: needs.dedupe.outputs.should_run == 'true'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
         uses: actions/checkout@v6
-        with:
-          repository: ${{ vars.REPOSITORY }}
-          ref: ${{ vars.REF }}
 
       - name: Setup uv
         uses: astral-sh/setup-uv@v7

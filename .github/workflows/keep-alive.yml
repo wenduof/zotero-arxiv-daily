@@ -3,8 +3,10 @@ name: Keep Alive
 on:
   workflow_dispatch:
   schedule:
-    # Run every 30 days at 00:00 UTC to keep the repository active
-    - cron: '0 0 */30 * *'
+    # Run twice a month at 12:13 UTC to keep the repository active.
+    # '*/30' matched day 1/31 only, leaving November (30 days) with no push
+    # and a 61-day inactivity window -> 60-day schedule auto-disable risk.
+    - cron: '13 12 1,15 * *'
 
 jobs:
   keep-alive:
